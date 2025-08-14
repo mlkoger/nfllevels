@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NFL 3-Row Overlay — Gold / Silver / Bronze</title>
+<style>
+  :root{
+    --bar-h: 88px;              /* row height (logo area) */
+    --pad: 10px;                /* inner padding of rows */
+    --chip-h: 64px;             /* logo chip height */
+    --chip-w: 64px;             /* base width; images can be wider via fit */
+    --chip-gap: 10px;           /* gap between chips */
+    --cross-w: 6px;             /* thickness of red X */
+  }
+  /* Transparent page for OBS */
+  html,body{
+    margin:0; padding:0;
+    background: transparent;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+    color:#fff;
+  }
+  .wrap{
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .row{
+    position: relative;
+    height: var(--bar-h);
+    display: flex;
+    align-items: center;
+    gap: var(--chip-gap);
+    padding: var(--pad);
+    overflow: hidden;
+    border-radius: 14px;
+    box-shadow: 0 2px 12px rgba(0,0,0,.25) inset, 0 4px 12px rgba(0,0,0,.22);
+    border: 1px solid rgba(255,255,255,.15);
+    /* Allow drops anywhere in the row */
+  }
+
+  /* Gold / Silver / Bronze bars */
+  .gold{
+    background: linear-gradient(180deg, #f7e27b, #d6b84c);
+  }
+  .silver{
+    background: linear-gradient(180deg, #f2f5f7, #bcc3c9);
+  }
+  .bronze{
+    background: linear-gradient(180deg, #e9b07a, #b8763a);
+  }
+
+  /* Row labels (optional, auto-hidden in OBS with CTRL+L toggle if desired) */
+  .label{
+    position: absolute;
+    left: 12px; top: 8px;
+    font-weight: 700;
+    text-shadow: 0 1px 2px rgba(0,0,0,.5);
+    opacity:.9;
+    font-size: 14px;
+    pointer-events: none;
+  }
+
+  /* Logo chip */
+  .chip{
+    position: relative;
+    height: var(--chip-h);
+    min-width: var(--chip-w);
+    width: var(--chip-w);
+    flex: 0 0 auto;
+    border-radius: 12px;
+    background: rgba(0,0,0,.15);
+    display: grid;
+    place-items: center;
+    cursor: grab;
+    user-select: none;
+    transition: transform .06s ease;
+    border: 1px solid rgba(255,255,255,.18);
+  }
+  .chip:active{ cursor: grabbing; transform: scale(.98); }
+
+  /* Image fits nicely; many NFL marks are wide */
+  .chip img{
+    max-height: calc(var(--chip-h) - 12px);
+    max-width: calc(var(--chip-w) * 1.6);
+    object-fit: contain;
+    display:block;
+    filter: drop-shadow(0 1px 1px rgba(0,0,0,.4));
+  }
+
+  /* Text fallback if image missing */
+  .fallback{
+    display:none;
+    font-weight:700;
+    font-size: 12px;
+    letter-spacing:.4px;
+    text-transform: uppercase;
+    color:#fff;
+    text-shadow: 0 1px 2px rgba(0,0,0,.5);
+  }
+  .chip.missing .fallback{ display:block; }
+
+  /* Red X overlay (toggle via .crossed) */
+  .chip.crossed::before,
+  .chip.crossed::after{
+    content:"";
+    position:absolute;
+    left: 6px; right: 6px; top: 6px; bottom: 6px;
+    border-radius: 10px;
+  }
+  .chip.crossed::before{
+    transform: rotate(45deg);
+    border-top: var(--cross-w) solid rgba(220,0,0,.95);
+    border-bottom: var(--cross-w) solid rgba(220,0,0,.95);
+    top: 50%; bottom: 50%; /* show only the diagonal line thickness */
+  }
+  .chip.crossed::after{
+    transform: rotate(-45deg);
+    border-left: var(--cross-w) solid rgba(220,0,0,.95);
+    border-right: var(--cross-w) solid rgba(220,0,0,.95);
+    left: 50%; right: 50%;
+  }
+
+  /* While dragging, show target affordances */
+  .row.dragover{ outline: 3px dashed rgba(255,255,255,.4); outline-offset: -6px; }
+  .chip.placeholder{
+    opacity:.35; border-style: dashed;
+  }
+
+  /* Minimal control dock (hide with H key) */
+  .dock{
+    position: fixed;
+    right: 12px; top: 12px;
+    display:flex; gap:6px; z-index: 5;
+  }
+  .btn{
+    background: rgba(0,0,0,.55);
+    color:#fff; border:1px solid rgba(255,255,255,.2);
+    padding:6px 10px; border-radius:10px; font-size:12px;
+    cursor:pointer; backdrop-filter: blur(4px);
+  }
+  .dock.hidden{ display:none; }
+</style>
+</head>
+<body>
+  <div class="dock" id="dock" aria-hidden="false">
+    <button class="btn" id="resetX">Clear all X’s</button>
+    <button class="btn" id="resetLayout">Reset layout</button>
+    <button class="btn" id="hideDock" title="Hotkey: H">Hide controls</button>
+  </div>
+
+  <div class="wrap" id="wrap" aria-label="NFL Overlay Rows">
+    <div class="row gold"   data-row="gold"><div class="label">GOLD</div></div>
+    <div class="row silver" data-row="silver"><div class="label">SILVER</div></div>
+    <div class="row bronze" data-row="bronze"><div class="label">BRONZE</div></div>
+  </div>
+
+<script>
+/* ------------------ CONFIG: Team list + logo paths ------------------ */
+const TEAMS = [
+  ["ari","Cardinals"],["atl","Falcons"],["bal","Ravens"],["buf","Bills"],
+  ["car","Panthers"],["chi","Bears"],["cin","Bengals"],["cle","Browns"],
+  ["dal","Cowboys"],["den","Broncos"],["det","Lions"],["gb","Packers"],
+  ["hou","Texans"],["ind","Colts"],["jax","Jaguars"],["kc","Chiefs"],
+  ["lar","Rams"],["lac","Chargers"],["lv","Raiders"],["mia","Dolphins"],
+  ["min","Vikings"],["ne","Patriots"],["no","Saints"],["nyg","Giants"],
+  ["nyj","Jets"],["phi","Eagles"],["pit","Steelers"],["sf","49ers"],
+  ["sea","Seahawks"],["tb","Buccaneers"],["ten","Titans"],["was","Commanders"]
+];
+// Image loader tries .png then .svg inside ./logos/
+function buildImgSrc(id, trySvg=false){ return `logos/${id}.${trySvg?'svg':'png'}`; }
+
+/* ------------------------ DOM helpers ------------------------ */
+const rows = {
+  gold:   document.querySelector('.row.gold'),
+  silver: document.querySelector('.row.silver'),
+  bronze: document.querySelector('.row.bronze'),
+};
+const wrap = document.getElementById('wrap');
+
+function makeChip(id, name){
+  const chip = document.createElement('div');
+  chip.className = 'chip';
+  chip.draggable = true;
+  chip.dataset.team = id;
+  chip.title = name + ' – click to toggle red X';
+
+  const img = document.createElement('img');
+  img.alt = name;
+  img.loading = 'eager';
+  img.src = buildImgSrc(id, false);
+  img.onerror = () => {
+    if(img.src.endsWith('.png')) { img.src = buildImgSrc(id, true); }
+    else { chip.classList.add('missing'); img.remove(); }
+  };
+
+  const fb = document.createElement('div');
+  fb.className = 'fallback';
+  fb.textContent = id.toUpperCase();
+
+  chip.append(img, fb);
+
+  chip.addEventListener('click', e => {
+    // Ignore clicks during a drag
+    if (chip.classList.contains('dragging')) return;
+    chip.classList.toggle('crossed');
+    saveState();
+  });
+
+  chip.addEventListener('dragstart', e => {
+    chip.classList.add('dragging');
+    e.dataTransfer.setData('text/plain', id);
+    e.dataTransfer.effectAllowed = 'move';
+    // Create a light ghost image
+    const ghost = chip.cloneNode(true);
+    ghost.style.opacity = '0.6';
+    ghost.style.position = 'absolute';
+    ghost.style.top = '-9999px';
+    document.body.appendChild(ghost);
+    e.dataTransfer.setDragImage(ghost, ghost.offsetWidth/2, ghost.offsetHeight/2);
+    setTimeout(()=>ghost.remove(), 0);
+  });
+  chip.addEventListener('dragend', () => {
+    chip.classList.remove('dragging');
+    document.querySelectorAll('.row').forEach(r=>r.classList.remove('dragover'));
+    saveState();
+  });
+
+  return chip;
+}
+
+/* Determine insertion point within a row based on cursor X */
+function getInsertBefore(row, x){
+  const chips = [...row.querySelectorAll('.chip:not(.dragging)')];
+  return chips.find(ch => {
+    const rect = ch.getBoundingClientRect();
+    return x < rect.left + rect.width/2;
+  }) || null;
+}
+
+/* ------------------- Build initial layout ------------------- */
+function defaultLayout(){
+  // GOLD first 10, SILVER next 11, BRONZE rest (arbitrary – you’ll drag as you like)
+  const goldTeams   = TEAMS.slice(0,10);
+  const silverTeams = TEAMS.slice(10,21);
+  const bronzeTeams = TEAMS.slice(21);
+
+  for(const [id,name] of goldTeams)   rows.gold.appendChild(  makeChip(id,name) );
+  for(const [id,name] of silverTeams) rows.silver.appendChild(makeChip(id,name) );
+  for(const [id,name] of bronzeTeams) rows.bronze.appendChild(makeChip(id,name) );
+}
+
+/* --------------------- Drag & Drop wiring --------------------- */
+for (const row of Object.values(rows)){
+  row.addEventListener('dragover', e => {
+    e.preventDefault();
+    row.classList.add('dragover');
+    const dragging = document.querySelector('.chip
